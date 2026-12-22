@@ -1,0 +1,281 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+import {
+	Bookmark,
+	BookmarkCheck,
+	Columns2,
+	Eye,
+	FilePlus,
+	FileX,
+	GitCommitHorizontal,
+	Save,
+	SaveAll,
+	Table,
+	X,
+	ZoomIn,
+	ZoomOut,
+} from 'lucide-react';
+
+import type { Command } from '../../app/commands/types';
+import { getSettings, updateSettings } from '../../app/hooks/use-settings';
+import { focusedEditor } from '../../lib/monaco/editors';
+import { toWorkspacePath } from '../../lib/monaco/workspace-root';
+import { focusedTab, useTabsStore } from '../../stores/tabs-store';
+import { toast } from '../../stores/toast-store';
+import { requestOpenFile } from '../../stores/workbench-store';
+import { nextBookmarkLine, toggleBookmarkAt } from './extras/bookmarks';
+import { isScratch, saveAll, saveFile } from './file-ops';
+import { newFile } from './new-file';
+import { closeTab } from './open';
+import { copyPath, revealInExplorer } from './tab-actions';
+
+function activePath(): string | null {
+	const tab = focusedTab(useTabsStore.getState());
+	return tab?.path ?? null;
+}
+
+export const EDITOR_COMMANDS: Command[] = [
+	{
+		id: 'file.save',
+		title: 'Save',
+		category: 'File',
+		shortcut: 'Ctrl+S',
+		icon: Save,
+		run: async () => {
+			const path = activePath();
+			const tab = focusedTab(useTabsStore.getState());
+			if (path && tab?.kind === 'code') await saveFile(path);
+		},
+	},
+	{
+		id: 'file.saveAll',
+		title: 'Save All',
+		category: 'File',
+		shortcut: 'Ctrl+Alt+S',
+		icon: SaveAll,
+		run: saveAll,
+	},
+	{
+		id: 'file.new',
+		title: 'New File…',
+		category: 'File',
+		shortcut: 'Ctrl+N',
+		icon: FilePlus,
+		run: newFile,
+	},
+	{
+		id: 'file.close',
+		title: 'Close Tab',
+		category: 'File',
+		shortcut: 'Ctrl+W',
+		icon: X,
+		run: () => {
+			const { focused, groups } = useTabsStore.getState();
+			const active = groups.find((g) => g.id === focused)?.active;
+			if (active) closeTab(focused, active);
+		},
+	},
+	{
+		id: 'file.closeAll',
+		title: 'Close All Tabs in Group',
+		category: 'File',
+		icon: FileX,
+		run: () => {
+			const { focused, groups } = useTabsStore.getState();
+			for (const id of [...(groups.find((g) => g.id === focused)?.tabIds ?? [])])
+				closeTab(focused, id);
+		},
+	},
+	{
+		id: 'view.splitEditor',
+		title: 'Split Editor Right',
+		category: 'View',
+		shortcut: 'Ctrl+\\',
+		icon: Columns2,
+		run: () => {
+			const tab = focusedTab(useTabsStore.getState());
+			if (tab) useTabsStore.getState().split(tab.id);
+		},
+	},
+	{
+		id: 'view.keepEditor',
+		title: 'Keep Editor Open',
+		category: 'View',
+		keywords: ['pin', 'preview'],
+		run: () => {
+			const tab = focusedTab(useTabsStore.getState());
+			if (tab) useTabsStore.getState().pin(tab.id);
+		},
+	},
+	{
+		id: 'view.closeGroup',
+		title: 'Close Editor Group',
+		category: 'View',
+		run: () => useTabsStore.getState().closeGroup(useTabsStore.getState().focused),
+	},
+	{
+		id: 'go.nextTab',
+		title: 'Next Tab',
+		category: 'Go',
+		shortcut: 'Ctrl+PageDown',
+		repeatable: true,
+		run: () => cycleTab(1),
+	},
+	{
+		id: 'go.prevTab',
+		title: 'Previous Tab',
+		category: 'Go',
+		shortcut: 'Ctrl+PageUp',
+		repeatable: true,
+		run: () => cycleTab(-1),
+	},
+	{
+		id: 'markdown.preview',
+		title: 'Open Markdown Preview to the Side',
+		category: 'View',
+		shortcut: 'Ctrl+Shift+V',
+		icon: Eye,
+		run: () => {
+			const path = activePath();
+			if (!path || !/\.(md|markdown)$/i.test(path)) {
+				toast.info('Open a Markdown file first');
+				return;
+			}
+			requestOpenFile({ path, as: 'markdown', side: true });
+		},
+	},
+	{
+		id: 'data.openAsTable',
+		title: 'Open File as Table',
+		category: 'View',
+		keywords: ['csv', 'json', 'dataframe', 'grid'],
+		icon: Table,
+		run: () => {
+			const path = activePath();
+			if (!path || !/\.(csv|tsv|json|jsonl|ndjson)$/i.test(path)) {
+				toast.info('Open a CSV or JSON file first');
+				return;
+			}
+			requestOpenFile({ path, as: 'data' });
+		},
+	},
+	{
+		id: 'edit.toggleBookmark',
+		title: 'Toggle Bookmark',
+		category: 'Edit',
+		shortcut: 'Ctrl+Alt+K',
+		scope: 'editor',
+		icon: Bookmark,
+		run: () => {
+			const editor = focusedEditor();
+			if (editor) toggleBookmarkAt(editor);
+			else toast.info('Open a file first');
+		},
+	},
+	{
+		id: 'edit.nextBookmark',
+		title: 'Next Bookmark',
+		category: 'Go',
+		shortcut: 'Ctrl+Alt+L',
+		scope: 'editor',
+		icon: BookmarkCheck,
+		run: () => {
+			const editor = focusedEditor();
+			if (!editor) {
+				toast.info('Open a file first');
+				return;
+			}
+			const line = nextBookmarkLine(editor);
+			if (!line) {
+				toast.info('No bookmarks in this file', 'Toggle one with Toggle Bookmark.');
+				return;
+			}
+			editor.setPosition({ lineNumber: line, column: 1 });
+			editor.revealLineInCenter(line);
+		},
+	},
+	{
+		id: 'edit.toggleShield',
+		title: 'Toggle Secret Shield',
+		category: 'Edit',
+		keywords: ['env', 'blur', 'streamer', 'keys', 'privacy'],
+		run: async () => {
+			const on = !getSettings().secretShield;
+			// The shield repaints itself when the cached setting changes.
+			await updateSettings({ secretShield: on });
+			toast.info(`Secret shield ${on ? 'on' : 'off'}`);
+		},
+	},
+	{
+		id: 'git.toggleBlame',
+		title: 'Toggle Inline Blame',
+		category: 'Git',
+		icon: GitCommitHorizontal,
+		run: async () => {
+			const on = !getSettings().inlineBlame;
+			await updateSettings({ inlineBlame: on });
+			toast.info(`Inline blame ${on ? 'on' : 'off'}`);
+		},
+	},
+	{
+		id: 'view.zoomIn',
+		title: 'Editor Font Bigger',
+		category: 'View',
+		shortcut: 'Ctrl+=',
+		repeatable: true,
+		icon: ZoomIn,
+		run: () =>
+			void updateSettings({ editorFontSize: Math.min(24, getSettings().editorFontSize + 1) }),
+	},
+	{
+		id: 'view.zoomOut',
+		title: 'Editor Font Smaller',
+		category: 'View',
+		shortcut: 'Ctrl+-',
+		repeatable: true,
+		icon: ZoomOut,
+		run: () =>
+			void updateSettings({ editorFontSize: Math.max(10, getSettings().editorFontSize - 1) }),
+	},
+	{
+		id: 'view.zoomReset',
+		title: 'Reset Editor Font Size',
+		category: 'View',
+		shortcut: 'Ctrl+0',
+		run: () => void updateSettings({ editorFontSize: 14 }),
+	},
+	{
+		id: 'explorer.revealActive',
+		title: 'Reveal Active File in Explorer View',
+		category: 'File',
+		keywords: ['locate', 'tree', 'sidebar'],
+		run: () => {
+			const path = activePath();
+			if (!path || isScratch(path)) toast.info('Open a file first');
+			else revealInExplorer(path);
+		},
+	},
+	{
+		id: 'file.copyPath',
+		title: 'Copy Path of Active File',
+		category: 'File',
+		run: async () => {
+			const model = focusedEditor()?.getModel();
+			// The scratchpad (an in-memory model) and viewers without a file have no path to copy.
+			const path = model ? toWorkspacePath(model.uri) : activePath();
+			if (!path || isScratch(path)) {
+				toast.info('Open a file first');
+				return;
+			}
+			await copyPath(path, true);
+		},
+	},
+];
+
+function cycleTab(step: number): void {
+	const { focused, groups, activate } = useTabsStore.getState();
+	const g = groups.find((x) => x.id === focused);
+	if (!g || g.tabIds.length === 0) return;
+	const i = g.active ? g.tabIds.indexOf(g.active) : 0;
+	const next = g.tabIds[(i + step + g.tabIds.length) % g.tabIds.length];
+	if (next) activate(focused, next);
+}

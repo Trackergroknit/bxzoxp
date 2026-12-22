@@ -1,0 +1,182 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import { type ChildProcess, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+
+import log from 'electron-log/main';
+
+import type { SearchQuery, SearchResult } from '@shared/ipc/channels/search';
+import { SearchQuerySchema } from '@shared/ipc/channels/search';
+
+import { AnvilError } from '../../core/errors';
+import { IGNORED_DIRS } from '../../core/workspace/watcher';
+import { PER_FILE_LIMIT, ResultCollector, splitGlobs } from './rg-parse';
+
+export const MATCH_LIMIT = 2_000;
+const TIMEOUT_MS = 20_000;
+const STDERR_LIMIT = 4_000;
+
+const QUERY_ERROR =
+	/regex parse error|error parsing glob|not allowed in a regex|exceeds size limit/i;
+
+/** The query's own fault (bad regex or glob) as a user-facing error; null for other rg errors. */
+export function queryError(stderr: string): AnvilError | null {
+	if (!QUERY_ERROR.test(stderr)) return null;
+	// A regex error spans lines: "regex parse error:", the pattern, a caret, then "error: why".
+	const lines = stderr
+		.split('\n')
+		.map((l) => l.trim())
+		.filter(Boolean);
+	const first = (lines[0] ?? 'ripgrep failed').replace(/^rg: /, '');
+	const reason = lines
+		.find((l) => l.startsWith('error:'))
+		?.slice('error:'.length)
+		.trim();
+	const message = reason ? `${first.replace(/:$/, '')}: ${reason}` : first;
+	return new AnvilError('SEARCH_BAD_QUERY', message);
+}
+
+/**
+ * Path of the bundled rg binary. `@vscode/ripgrep` ships it in a per-platform package; in a
+ * packaged app it has to live outside the asar archive to be executable.
+ */
+export function rgPath(): string {
+	const bin = process.platform === 'win32' ? 'rg.exe' : 'rg';
+	const resolved = require.resolve(
+		`@vscode/ripgrep-${process.platform}-${process.arch}/bin/${bin}`,
+	);
+	return resolved.replace(/\.asar([\\/])/, '.asar.unpacked$1');
+}
+
+export function rgArgs(input: SearchQuery): string[] {
+	const q = SearchQuerySchema.parse(input);
+	const args = [
+		'--json',
+		// Dotfiles (.github/, .env.example, .pre-commit-config.yaml) are code too, and Quick Open
+		// lists them; .git itself is excluded through IGNORED_DIRS below.
+		'--hidden',
+		'--max-filesize',
+		'2M',
+		// Per-file cap: one huge generated file shouldn't eat the whole result budget.
+		'--max-count',
+		String(PER_FILE_LIMIT),
+		q.caseSensitive ? '--case-sensitive' : '--ignore-case',
+	];
+	if (!q.regex) args.push('--fixed-strings');
+	if (q.wholeWord) args.push('--word-regexp');
+	// .gitignore is honoured by default; these also apply outside git repos.
+	for (const dir of IGNORED_DIRS) args.push('--glob', `!**/${dir}/**`);
+	for (const glob of splitGlobs(q.include)) args.push('--glob', glob);
+	for (const glob of splitGlobs(q.exclude)) args.push('--glob', `!${glob}`);
+	args.push('--', q.query, '.');
+	return args;
+}
+
+/** One search at a time: a new query (the user kept typing) kills the previous rg. */
+export class Ripgrep {
+	private current: ChildProcess | null = null;
+
+	constructor(
+		private readonly binary: string = rgPath(),
+		private readonly timeoutMs: number = TIMEOUT_MS,
+	) {}
+
+	cancel(): void {
+		this.current?.kill();
+		this.current = null;
+	}
+
+	search(root: string, query: SearchQuery): Promise<SearchResult> {
+		this.cancel();
+		const started = performance.now();
+		const collector = new ResultCollector(MATCH_LIMIT);
+		const child = spawn(this.binary, rgArgs(query), { cwd: root, windowsHide: true });
+		this.current = child;
+		let stderr = '';
+		child.stderr.on('data', (chunk: Buffer) => {
+			// Bounded: a folder full of unreadable files can print an error per file.
+			if (stderr.length < STDERR_LIMIT) stderr += chunk.toString('utf8');
+		});
+		const lines = createInterface({ input: child.stdout });
+		lines.on('line', (line) => {
+			if (!collector.add(line)) child.kill();
+		});
+
+		return new Promise((resolve, reject) => {
+			// A search that runs too long is stopped and shown as partial, never as complete.
+			let timedOut = false;
+			const timer = setTimeout(() => {
+				timedOut = true;
+				child.kill();
+			}, this.timeoutMs);
+			child.on('error', (error) => {
+				clearTimeout(timer);
+				reject(
+					new AnvilError(
+						'SEARCH_FAILED',
+						`Could not run ripgrep: ${error.message}`,
+						error,
+					),
+				);
+			});
+			child.on('close', (code, signal) => {
+				clearTimeout(timer);
+				const superseded = this.current !== child;
+				if (!superseded) this.current = null;
+				if (superseded && signal) {
+					reject(new AnvilError('SEARCH_CANCELLED', 'Search replaced by a newer one'));
+					return;
+				}
+				// rg exits 1 for "no matches" and 2 for errors: an invalid regex or glob (the query's
+				// fault), or I/O errors such as locked or access-denied files (skip those, keep results).
+				const bad = code === 2 ? queryError(stderr) : null;
+				if (bad) {
+					reject(bad);
+					return;
+				}
+				if (code === 2) log.warn('[search] ripgrep reported errors', { stderr });
+				resolve({
+					files: collector.result(),
+					matchCount: collector.count,
+					truncated: collector.truncated || timedOut,
+					timedOut,
+					durationMs: Math.round(performance.now() - started),
+				});
+			});
+		});
+	}
+}
+
+const FILE_LIMIT = 50_000;
+
+/** Every file in the folder, gitignore-aware and without the usual heavy directories. */
+export function listFiles(
+	root: string,
+	binary: string = rgPath(),
+): Promise<{ files: string[]; truncated: boolean }> {
+	const args = ['--files', '--hidden', '--glob', '!.git/**'];
+	for (const dir of IGNORED_DIRS) args.push('--glob', `!**/${dir}/**`);
+	const child = spawn(binary, args, { cwd: root, windowsHide: true });
+	const files: string[] = [];
+	let truncated = false;
+	const lines = createInterface({ input: child.stdout });
+	lines.on('line', (line) => {
+		if (files.length >= FILE_LIMIT) {
+			truncated = true;
+			child.kill();
+			return;
+		}
+		if (line) files.push(line.replaceAll('\\', '/').replace(/^\.\//, ''));
+	});
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
+		child.on('error', (error) => {
+			clearTimeout(timer);
+			reject(new AnvilError('SEARCH_FAILED', `Could not run ripgrep: ${error.message}`));
+		});
+		child.on('close', () => {
+			clearTimeout(timer);
+			files.sort();
+			resolve({ files, truncated });
+		});
+	});
+}

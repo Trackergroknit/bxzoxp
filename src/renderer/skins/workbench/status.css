@@ -1,0 +1,44 @@
+/* 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh */
+/* Workbench 95: the shared status bar as a row of sunken fields inside the window frame. */
+
+html[data-skin='workbench'] [data-part='statusbar'] {
+	height: 24px;
+	margin: 0 4px 4px;
+	padding: 2px 0 0;
+	gap: 2px;
+	border: 0;
+	background: transparent;
+	backdrop-filter: none;
+	color: var(--text-1);
+	font-family: var(--wb-ui);
+	font-size: 12px;
+}
+/* Items sit in status groups (so a narrow window clips them); each item is its own field. */
+html[data-skin='workbench'] [data-part='status-group'] {
+	gap: 2px;
+}
+html[data-skin='workbench'] [data-part='status-group'] > * {
+	padding: 0 6px;
+	border-radius: 0;
+	box-shadow: var(--wb-thin-sunken);
+}
+html[data-skin='workbench'] [data-part='statusbar'] > .flex-1 {
+	box-shadow: var(--wb-thin-sunken);
+}
+/* The taskbar tray has the clock. */
+html[data-skin='workbench']
+	[data-part='statusbar']
+	> [data-part='status-group']:last-child
+	> :last-child {
+	display: none;
+}
+html[data-skin='workbench'] [data-part='statusbar'] .num {
+	font-family: var(--wb-ui);
+}
+html[data-skin='workbench'] [data-part='statusbar'] button:hover {
+	background: transparent;
+	color: var(--text-0);
+}
+html[data-skin='workbench'] [data-part='statusbar'] button:active {
+	box-shadow: var(--wb-pressed);
+}

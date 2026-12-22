@@ -1,0 +1,171 @@
+/*
+ * Anvil design tokens. Palettes (surfaces, text, semantic, syntax) live in each skin's
+ * palettes.css, one block per palette; this file holds the accent presets and everything
+ * derived from the palette. Skins set shape and type (--r-*, --font-*) in their skin.css.
+ * Palettes, skins and this file are the ONLY places allowed to contain raw color values.
+ */
+
+:root {
+	/* Accent presets (Settings → Appearance); each has a partner hue for gradients */
+	--accent-cyan: #22e5ff;
+	--accent-magenta: #ff3dcb;
+	--accent-lime: #b4ff39;
+	--accent-violet: #9d7bff;
+	--accent-amber: #ffc233;
+	/* Ink versions for light themes: the neon presets read at 1.1-3:1 on white panels. */
+	--accent-cyan-ink: #007383;
+	--accent-magenta-ink: #c70091;
+	--accent-lime-ink: #487400;
+	--accent-violet-ink: #703eff;
+	--accent-amber-ink: #8c6200;
+	--on-accent-dark: #05060a;
+	--on-accent-light: #ffffff;
+
+	--glass-blur: 20px;
+	/* Monaco's own background: see-through so the glass plate behind the editor shows */
+	--editor-surface: transparent;
+
+	/* Motion */
+	--dur-fast: 120ms;
+	--dur-base: 160ms;
+	--dur-slow: 220ms;
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+	/* Type */
+	--font-ui: 'Geist Sans', system-ui, sans-serif;
+	--font-code: 'JetBrains Mono', ui-monospace, monospace;
+	/* Headings and HUD labels; skins pick something with character. */
+	--font-display: var(--font-code);
+	--ui-font-size: 13px;
+
+	/* Shape */
+	--r-sm: 4px;
+	--r-md: 6px;
+	--r-lg: 10px;
+	--r-xl: 14px;
+}
+
+/* Density scales every Tailwind spacing utility (padding, gaps, heights). */
+html[data-density='compact'] {
+	--spacing: 0.21rem;
+}
+html[data-density='roomy'] {
+	--spacing: 0.3rem;
+}
+
+/*
+ * Derived tokens are declared on every themed scope, not just :root: a custom property that
+ * references another resolves where it is declared, so theme preview cards (a nested
+ * data-theme) would otherwise inherit the app's accent and fills instead of their own.
+ */
+:root,
+[data-theme] {
+	--accent: var(--theme-accent);
+	--accent-2: var(--theme-accent-2);
+	/* Caret and current line number. A palette whose accent vanishes on its own paper (yellow on
+	   white) sets --skin-editor-accent. */
+	--editor-accent: var(--skin-editor-accent, var(--accent));
+
+	--accent-soft: color-mix(in oklab, var(--accent) 14%, transparent);
+	--accent-faint: color-mix(in oklab, var(--accent) 7%, transparent);
+	--up-soft: color-mix(in oklab, var(--up) 16%, transparent);
+	--down-soft: color-mix(in oklab, var(--down) 16%, transparent);
+	--warn-soft: color-mix(in oklab, var(--warn) 16%, transparent);
+	--info-soft: color-mix(in oklab, var(--info) 16%, transparent);
+
+	/* Glow: only for the focused/active element */
+	--glow:
+		0 0 0 1px color-mix(in oklab, var(--accent) 70%, transparent),
+		0 0 18px -4px color-mix(in oklab, var(--accent) 55%, transparent);
+	--glow-soft: 0 0 24px -10px color-mix(in oklab, var(--accent) 70%, transparent);
+	--shadow-panel:
+		inset 0 1px 0 var(--glass-highlight),
+		0 12px 32px -16px color-mix(in oklab, var(--bg-0) 75%, transparent);
+	--shadow-float: 0 24px 64px -20px color-mix(in oklab, var(--bg-0) 80%, transparent);
+	--grain: color-mix(in oklab, var(--text-0) 1.2%, transparent);
+}
+
+/* Accent presets override the theme's own accent; every preset is light, so dark text on it. */
+html[data-accent='cyan'] {
+	--accent: var(--accent-cyan);
+	--accent-2: var(--accent-violet);
+	--on-accent: var(--on-accent-dark);
+}
+html[data-accent='magenta'] {
+	--accent: var(--accent-magenta);
+	--accent-2: var(--accent-violet);
+	--on-accent: var(--on-accent-dark);
+}
+html[data-accent='lime'] {
+	--accent: var(--accent-lime);
+	--accent-2: var(--accent-cyan);
+	--on-accent: var(--on-accent-dark);
+}
+html[data-accent='violet'] {
+	--accent: var(--accent-violet);
+	--accent-2: var(--accent-magenta);
+	--on-accent: var(--on-accent-dark);
+}
+html[data-accent='amber'] {
+	--accent: var(--accent-amber);
+	--accent-2: var(--accent-magenta);
+	--on-accent: var(--on-accent-dark);
+}
+
+/*
+ * Light palettes take the ink version of each preset, with white text on it, so accent labels and
+ * match highlights keep WCAG AA contrast (skins/palettes.test.ts checks every preset on every
+ * palette of every skin).
+ */
+html[data-accent='cyan'][data-kind='light'] {
+	--accent: var(--accent-cyan-ink);
+	--accent-2: var(--accent-violet-ink);
+	--on-accent: var(--on-accent-light);
+}
+html[data-accent='magenta'][data-kind='light'] {
+	--accent: var(--accent-magenta-ink);
+	--accent-2: var(--accent-violet-ink);
+	--on-accent: var(--on-accent-light);
+}
+html[data-accent='lime'][data-kind='light'] {
+	--accent: var(--accent-lime-ink);
+	--accent-2: var(--accent-cyan-ink);
+	--on-accent: var(--on-accent-light);
+}
+html[data-accent='violet'][data-kind='light'] {
+	--accent: var(--accent-violet-ink);
+	--accent-2: var(--accent-magenta-ink);
+	--on-accent: var(--on-accent-light);
+}
+html[data-accent='amber'][data-kind='light'] {
+	--accent: var(--accent-amber-ink);
+	--accent-2: var(--accent-magenta-ink);
+	--on-accent: var(--on-accent-light);
+}
+
+/* Glass levels are mixed from the theme's own panel color, so they work for light themes too. */
+html[data-glass='subtle'] {
+	--glass: color-mix(in oklab, var(--bg-1) 88%, transparent);
+	--glass-strong: color-mix(in oklab, var(--bg-1) 95%, transparent);
+	--glass-blur: 8px;
+}
+html[data-glass='off'] {
+	--glass: var(--bg-1);
+	--glass-strong: var(--bg-1);
+	--glass-blur: 0px;
+	--editor-bg: var(--bg-1);
+}
+
+html[data-reduce-motion='true'] {
+	--dur-fast: 0ms;
+	--dur-base: 0ms;
+	--dur-slow: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--dur-fast: 0ms;
+		--dur-base: 0ms;
+		--dur-slow: 0ms;
+	}
+}
